@@ -7,37 +7,47 @@ if not isServer() then
 end
 
 local RANK_MODDATA_KEY = "FactionControlRank"
-local RANK_EXPORT_FILE = "FactionControlRank.csv"
+local RANK_EXPORT_FILE = "FactionControlRank.txt"
 local MAX_EXPORTED_FACTIONS = 10
-
-local function InitRankData()
-    if not ModData then
-        return nil
-    end
-
-    local rankData = ModData.get(RANK_MODDATA_KEY)
-    if not rankData then
-        rankData = {
-            factions = {},
-            ranking = {},
-            lastUpdatedWorldAgeHours = 0
-        }
-        ModData.add(RANK_MODDATA_KEY, rankData)
-        print("SERVER: FactionControlRank created.")
-    end
-
-    if not rankData.factions then
-        rankData.factions = {}
-    end
-    if not rankData.ranking then
-        rankData.ranking = {}
-    end
-
-    return rankData
-end
+local rankFileImportAttempted = false
 
 local function IsValidFactionName(factionName)
     return factionName and factionName ~= "" and factionName ~= "Neutral" and factionName ~= "Nomad"
+end
+
+local function ShouldImportRankFile()
+    return SandboxVars
+        and SandboxVars.FactionWar
+        and SandboxVars.FactionWar.ImportRankFileOnInit == true
+end
+
+local function ParseCsvLine(line)
+    local fields = {}
+    local field = ""
+    local inQuotes = false
+    local i = 1
+
+    while i <= string.len(line or "") do
+        local char = string.sub(line, i, i)
+        if char == '"' then
+            local nextChar = string.sub(line, i + 1, i + 1)
+            if inQuotes and nextChar == '"' then
+                field = field .. '"'
+                i = i + 1
+            else
+                inQuotes = not inQuotes
+            end
+        elseif char == "," and not inQuotes then
+            table.insert(fields, field)
+            field = ""
+        else
+            field = field .. char
+        end
+        i = i + 1
+    end
+    table.insert(fields, field)
+
+    return fields
 end
 
 local function BuildRanking(rankData)
@@ -80,6 +90,86 @@ local function BuildRanking(rankData)
     end)
 
     return ranking
+end
+
+local function ImportRankFileIntoModData(rankData)
+    if rankFileImportAttempted or not ShouldImportRankFile() then
+        return false
+    end
+    rankFileImportAttempted = true
+
+    if not getFileReader then
+        print("FACTION WAR: Rank file import enabled, but getFileReader is unavailable.")
+        return false
+    end
+
+    local reader = getFileReader(RANK_EXPORT_FILE, false)
+    if not reader then
+        print("FACTION WAR: Rank file import enabled, but no rank export file was found: " .. RANK_EXPORT_FILE)
+        return false
+    end
+
+    local changed = false
+    local imported = 0
+    local line = reader:readLine()
+    line = reader:readLine()
+
+    while line ~= nil do
+        local fields = ParseCsvLine(line)
+        local factionName = fields[2]
+        local filePoints = tonumber(fields[3])
+
+        if IsValidFactionName(factionName) and filePoints then
+            local currentPoints = tonumber(rankData.factions[factionName]) or 0
+            if filePoints > currentPoints then
+                rankData.factions[factionName] = filePoints
+                imported = imported + 1
+                changed = true
+            end
+        end
+
+        line = reader:readLine()
+    end
+    reader:close()
+
+    if changed then
+        rankData.ranking = BuildRanking(rankData)
+        ModData.add(RANK_MODDATA_KEY, rankData)
+        if ModData.transmit then
+            ModData.transmit(RANK_MODDATA_KEY)
+        end
+        print("FACTION WAR: Imported higher rank values for " .. tostring(imported) .. " faction(s) from " .. RANK_EXPORT_FILE)
+    end
+
+    return changed
+end
+
+local function InitRankData()
+    if not ModData then
+        return nil
+    end
+
+    local rankData = ModData.get(RANK_MODDATA_KEY)
+    if not rankData then
+        rankData = {
+            factions = {},
+            ranking = {},
+            lastUpdatedWorldAgeHours = 0
+        }
+        ModData.add(RANK_MODDATA_KEY, rankData)
+        print("SERVER: FactionControlRank created.")
+    end
+
+    if not rankData.factions then
+        rankData.factions = {}
+    end
+    if not rankData.ranking then
+        rankData.ranking = {}
+    end
+
+    ImportRankFileIntoModData(rankData)
+
+    return rankData
 end
 
 local function UpdateControlPoints()

@@ -1,4 +1,6 @@
 {
+    "Sandbox_FactionWar_ImportRankFileOnInit": "Import Rank File on Startup",
+    "Sandbox_FactionWar_ImportRankFileOnInit_tooltip": "If enabled, the server reads FactionControlRank.csv during startup and copies any higher faction point values into GlobalModData. Use this only to migrate ranking between servers or after data wipes.",
     "Sandbox_FactionWar_General": "Faction War",
     "Sandbox_FactionWar_CaptureTime": "Capture Time (Seconds)",
     "Sandbox_FactionWar_CaptureTime_tooltip": "Total time required to capture a zone from 0% to 100%.",

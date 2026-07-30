@@ -129,3 +129,11 @@ option FactionWar.CrateBonusLoot
     page = FactionWar_General,
     translation = FactionWar_CrateBonusLoot,
 }
+
+option FactionWar.ImportRankFileOnInit
+{
+    type = boolean,
+    default = false,
+    page = FactionWar_General,
+    translation = FactionWar_ImportRankFileOnInit,
+}
