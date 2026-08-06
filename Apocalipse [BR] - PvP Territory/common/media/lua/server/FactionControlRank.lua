@@ -92,20 +92,24 @@ local function BuildRanking(rankData)
     return ranking
 end
 
-local function ImportRankFileIntoModData(rankData)
-    if rankFileImportAttempted or not ShouldImportRankFile() then
+local function ImportRankFileIntoModData(rankData, force)
+    if not ShouldImportRankFile() or (rankFileImportAttempted and not force) then
         return false
     end
     rankFileImportAttempted = true
 
     if not getFileReader then
-        print("FACTION WAR: Rank file import enabled, but getFileReader is unavailable.")
+        if not force then
+            print("FACTION WAR: Rank file import enabled, but getFileReader is unavailable.")
+        end
         return false
     end
 
     local reader = getFileReader(RANK_EXPORT_FILE, false)
     if not reader then
-        print("FACTION WAR: Rank file import enabled, but no rank export file was found: " .. RANK_EXPORT_FILE)
+        if not force then
+            print("FACTION WAR: Rank file import enabled, but no rank export file was found: " .. RANK_EXPORT_FILE)
+        end
         return false
     end
 
@@ -213,6 +217,7 @@ local function FlushRankFile()
         return
     end
 
+    ImportRankFileIntoModData(rankData, true)
     rankData.ranking = BuildRanking(rankData)
     ModData.add(RANK_MODDATA_KEY, rankData)
 

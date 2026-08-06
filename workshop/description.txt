@@ -1,5 +1,7 @@
 [h1]Apocalipse [BR] - PvP Territory[/h1]
 
+Originally based on the work of Liki in the mod Territory faction Wars mod, i have his express permission to base my work upon his mod. If you want to see the original, check "Territory faction Wars" on the Project Zomboid's Steam 
+
 Faction territory warfare for Project Zomboid Build 42 multiplayer servers. Mark parts of the map as conquest zones, let factions fight over them, reward the groups that hold territory, and give admins in-game tools to shape the conflict.
 
 [h2]Core PvP Features[/h2]

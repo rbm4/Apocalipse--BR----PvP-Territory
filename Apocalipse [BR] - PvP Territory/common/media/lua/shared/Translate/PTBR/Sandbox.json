@@ -3,7 +3,7 @@
     "Sandbox_FactionWar_ImportRankFileOnInit_tooltip": "Se ativado, o servidor le FactionControlRank.csv no startup e copia para o GlobalModData qualquer pontuacao de faccao maior. Use apenas para migrar ranking entre servidores ou apos wipes de dados.",
     "Sandbox_FactionWar_General": "Guerra de Facções",
     "Sandbox_FactionWar_CaptureTime": "Tempo de Captura (Segundos)",
-    "Sandbox_FactionWar_CaptureTime_tooltip": "Tempo total necessário para capturar uma zona de 0% a 100%.",
+    "Sandbox_FactionWar_CaptureTime_tooltip": "Tempo total necessário para capturar uma zona de 0%% a 100%%.",
     "Sandbox_FactionWar_AnnounceCapture": "Anúncios Globais",
     "Sandbox_FactionWar_AnnounceCapture_tooltip": "Se ativado, o servidor anuncia quando uma facção captura uma zona.",
     "Sandbox_FactionWar_CapturePointsPerTick": "Multiplicador de Velocidade de Captura",

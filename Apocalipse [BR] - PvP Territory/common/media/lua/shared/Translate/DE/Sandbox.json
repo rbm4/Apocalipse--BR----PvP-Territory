@@ -3,7 +3,7 @@
     "Sandbox_FactionWar_ImportRankFileOnInit_tooltip": "If enabled, the server reads FactionControlRank.csv during startup and copies any higher faction point values into GlobalModData. Use this only to migrate ranking between servers or after data wipes.",
     "Sandbox_FactionWar_General": "Fraktionskrieg",
     "Sandbox_FactionWar_CaptureTime": "Eroberungszeit (Sekunden)",
-    "Sandbox_FactionWar_CaptureTime_tooltip": "Gesamtzeit, die benötigt wird, um eine Zone von 0% auf 100% zu erobern.",
+    "Sandbox_FactionWar_CaptureTime_tooltip": "Gesamtzeit, die benötigt wird, um eine Zone von 0%% auf 100%% zu erobern.",
     "Sandbox_FactionWar_AnnounceCapture": "Globale Ankündigungen",
     "Sandbox_FactionWar_AnnounceCapture_tooltip": "Wenn aktiviert, kündigt der Server an, wenn eine Fraktion eine Zone erobert.",
     "Sandbox_FactionWar_CapturePointsPerTick": "Multiplikator für Eroberungsgeschwindigkeit",
