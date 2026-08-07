@@ -35,6 +35,8 @@
     "Sandbox_FactionWar_OfflineProtection_tooltip": "If enabled, zones cannot be captured if the defending faction has no online players.",
     "Sandbox_FactionWar_OfflineProtectionExpiry": "Offline Protection Expiry (Hours)",
     "Sandbox_FactionWar_OfflineProtectionExpiry_tooltip": "How many hours the protection stays active after the last member logs off. Set to 0 for permanent protection while offline.",
+    "Sandbox_FactionWar_PostCaptureProtectionHours": "Post-Capture Protection (Hours)",
+    "Sandbox_FactionWar_PostCaptureProtectionHours_tooltip": "How many real-world hours a zone remains protected immediately after capture. Set to 0 to disable.",
     "Sandbox_FactionWar_AbandonmentTimeout": "Faction Abandonment Timer (Hours)",
     "Sandbox_FactionWar_AbandonmentTimeout_tooltip": "If no members of a faction log in for this many hours, they automatically lose all their zones. Set to 0 to disable.",
     "Sandbox_FactionWar_CustomSalaryItem": "Advanced: Custom Salary Item ID",

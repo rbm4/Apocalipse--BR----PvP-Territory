@@ -35,6 +35,8 @@
     "Sandbox_FactionWar_OfflineProtection_tooltip": "Hvis aktiveret, kan zoner ikke overtages, hvis den forsvarende faktion ikke har nogen online spillere.",
     "Sandbox_FactionWar_OfflineProtectionExpiry": "Udløb af Offline Beskyttelse (Timer)",
     "Sandbox_FactionWar_OfflineProtectionExpiry_tooltip": "Hvor mange timer beskyttelsen forbliver aktiv, efter det sidste medlem loggede af. Sæt til 0 for permanent beskyttelse.",
+    "Sandbox_FactionWar_PostCaptureProtectionHours": "Beskyttelse efter erobring (Timer)",
+    "Sandbox_FactionWar_PostCaptureProtectionHours_tooltip": "Hvor mange realtidstimer en zone forbliver beskyttet umiddelbart efter erobring. Sæt til 0 for at deaktivere.",
     "Sandbox_FactionWar_AbandonmentTimeout": "Faktionsforladelses Timer (Timer)",
     "Sandbox_FactionWar_AbandonmentTimeout_tooltip": "Hvis ingen medlemmer af en faktion logger ind i så mange timer, mister de automatisk alle deres zoner. Sæt til 0 for at deaktivere.",
     "Sandbox_FactionWar_CustomSalaryItem": "Avanceret: Brugerdefineret Løn Genstands-ID",

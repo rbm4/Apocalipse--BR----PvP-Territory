@@ -9,7 +9,20 @@ end
 local RANK_MODDATA_KEY = "FactionControlRank"
 local RANK_EXPORT_FILE = "FactionControlRank.txt"
 local MAX_EXPORTED_FACTIONS = 10
+local DEFENSE_POINTS_PER_PLAYER = 4
+local rankTickCounter = 0
+local lastRankFlushRealHour = nil
 local rankFileImportAttempted = false
+
+local function GetRealTimeHours()
+    if getTimestamp then
+        return getTimestamp() / 3600
+    end
+    if getTimeInMillis then
+        return getTimeInMillis() / 3600000
+    end
+    return os.time() / 3600
+end
 
 local function IsValidFactionName(factionName)
     return factionName and factionName ~= "" and factionName ~= "Neutral" and factionName ~= "Nomad"
@@ -158,7 +171,7 @@ local function InitRankData()
         rankData = {
             factions = {},
             ranking = {},
-            lastUpdatedWorldAgeHours = 0
+            lastUpdatedRealTimeHours = 0
         }
         ModData.add(RANK_MODDATA_KEY, rankData)
         print("SERVER: FactionControlRank created.")
@@ -182,24 +195,41 @@ local function UpdateControlPoints()
         return
     end
 
+    local nowHours = GetRealTimeHours()
+    local lastHours = tonumber(rankData.lastUpdatedRealTimeHours)
+    if not lastHours or lastHours <= 0 or nowHours < lastHours then
+        rankData.lastUpdatedRealTimeHours = nowHours
+        ModData.add(RANK_MODDATA_KEY, rankData)
+        return
+    end
+
+    local elapsedMinutes = math.floor((nowHours - lastHours) * 60)
+    if elapsedMinutes <= 0 then
+        return
+    end
+
     local allZoneStatus = ModData.get("FactionWarZones") or {}
     local changed = false
 
     for _, zData in pairs(allZoneStatus) do
         if zData and IsValidFactionName(zData.owner) then
-            rankData.factions[zData.owner] = (tonumber(rankData.factions[zData.owner]) or 0) + 1
+            local ownerPlayerCount = tonumber(zData.ownerPlayerCount) or 0
+            local pointsPerMinute = 1 + (ownerPlayerCount * DEFENSE_POINTS_PER_PLAYER)
+            rankData.factions[zData.owner] = (tonumber(rankData.factions[zData.owner]) or 0) + (pointsPerMinute * elapsedMinutes)
             changed = true
         end
     end
 
+    rankData.lastUpdatedRealTimeHours = lastHours + (elapsedMinutes / 60)
+
     if changed then
-        local gameTime = getGameTime()
-        rankData.lastUpdatedWorldAgeHours = gameTime and gameTime:getWorldAgeHours() or rankData.lastUpdatedWorldAgeHours
         rankData.ranking = BuildRanking(rankData)
         ModData.add(RANK_MODDATA_KEY, rankData)
         if ModData.transmit then
             ModData.transmit(RANK_MODDATA_KEY)
         end
+    else
+        ModData.add(RANK_MODDATA_KEY, rankData)
     end
 end
 
@@ -245,5 +275,16 @@ local function FlushRankFile()
 end
 
 Events.OnInitGlobalModData.Add(InitRankData)
-Events.EveryOneMinute.Add(UpdateControlPoints)
-Events.EveryHours.Add(FlushRankFile)
+Events.OnTick.Add(function()
+    rankTickCounter = rankTickCounter + 1
+    if rankTickCounter >= 60 then
+        rankTickCounter = 0
+        UpdateControlPoints()
+
+        local currentRealHour = math.floor(GetRealTimeHours())
+        if lastRankFlushRealHour ~= currentRealHour then
+            lastRankFlushRealHour = currentRealHour
+            FlushRankFile()
+        end
+    end
+end)

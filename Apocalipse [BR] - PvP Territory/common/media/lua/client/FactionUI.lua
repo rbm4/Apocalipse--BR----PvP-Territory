@@ -3,7 +3,18 @@
 -- =======================================================
 
 FactionProgressBar = ISUIElement:derive("FactionProgressBar")
-local LocalStatusCache = {} 
+local LocalStatusCache = {}
+
+local function FormatProtectionHoursText(hours)
+    hours = tonumber(hours) or 0
+    if hours <= 0 then
+        return "0h"
+    end
+    if hours >= 1 then
+        return string.format("%.1fh", hours)
+    end
+    return tostring(math.max(1, math.ceil(hours * 60))) .. "min"
+end
 
 function FactionProgressBar:new()
     local core = getCore()
@@ -149,7 +160,12 @@ function FactionProgressBar:render()
 
     local statusText = titleText
     if zoneData and zoneData.isProtected and myFaction ~= "Nomad" and myFaction ~= owner then
-        statusText = "[PROTECAO OFFLINE ATIVADA]"
+        local protectionLabel = "PROTECAO OFFLINE"
+        if zoneData.protectionReason == "postCapture" then
+            protectionLabel = "PROTECAO POS-CAPTURA"
+        end
+        local protectionHours = zoneData.protectionHoursRemaining or zoneData.offlineProtectionHoursRemaining
+        statusText = "[" .. protectionLabel .. ": " .. FormatProtectionHoursText(protectionHours) .. " restantes]"
     elseif zoneData and zoneData.isContested then
         statusText = "CONSTESTADA"
     elseif pct > 0 and pct < 1 and owner == self.lastOwner then

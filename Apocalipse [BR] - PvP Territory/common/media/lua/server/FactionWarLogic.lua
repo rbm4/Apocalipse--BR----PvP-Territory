@@ -11,7 +11,7 @@ local ConquestDeaths = require "FactionWarConquestDeaths"
 local tickCounter = 0
 local syncTimer = 0
 local zonesToProcess = {} -- GLOBAL CACHE
-local alertCooldowns = {} -- Rate-limit capture alerts: {zoneID = worldAgeHours}
+local alertCooldowns = {} -- Rate-limit capture alerts: {zoneID = realTimeHours}
 local DistributeDailySalary
 
 -- 1. INITIALIZE DATA
@@ -37,6 +37,10 @@ local function InitFactionData()
     if not ModData.get("FactionOfflineProtectionLastSeen") then
         ModData.add("FactionOfflineProtectionLastSeen", {})
         print("SERVER: FactionOfflineProtectionLastSeen created.")
+    end
+    if not ModData.get("FactionOfflineProtectionBudget") then
+        ModData.add("FactionOfflineProtectionBudget", {})
+        print("SERVER: FactionOfflineProtectionBudget created.")
     end
     if not ModData.get("FactionAlliances") then
         ModData.add("FactionAlliances", {})
@@ -67,6 +71,57 @@ local function GetRealTimeHours()
         return getTimeInMillis() / 3600000
     end
     return os.time() / 3600
+end
+
+local function GetOfflineProtectionExpiryHours()
+    local sb = SandboxVars and SandboxVars.FactionWar
+    return (sb and sb.OfflineProtectionExpiry) or 24
+end
+
+local function GetPostCaptureProtectionHours()
+    local sb = SandboxVars and SandboxVars.FactionWar
+    return (sb and tonumber(sb.PostCaptureProtectionHours)) or 2
+end
+
+local function GetProtectionBudgetEntry(budgetData, factionName, nowHours)
+    if not budgetData or not factionName then
+        return nil
+    end
+
+    local defaultHours = GetOfflineProtectionExpiryHours()
+    local entry = budgetData[factionName]
+    if type(entry) ~= "table" then
+        entry = {
+            remainingHours = defaultHours,
+            lastUpdatedRealTimeHours = nowHours
+        }
+        budgetData[factionName] = entry
+    end
+
+    if tonumber(entry.remainingHours) == nil then
+        entry.remainingHours = defaultHours
+    end
+    if tonumber(entry.lastUpdatedRealTimeHours) == nil then
+        entry.lastUpdatedRealTimeHours = nowHours
+    end
+
+    return entry
+end
+
+local function FormatProtectionHours(hours)
+    hours = tonumber(hours) or 0
+    if hours <= 0 then
+        return 0
+    end
+    return math.ceil(hours * 10) / 10
+end
+
+local function GetRealTimeDayIndex()
+    return math.floor(GetRealTimeHours() / 24)
+end
+
+local function GetRealTimeHourOfDay()
+    return math.floor(GetRealTimeHours()) % 24
 end
 
 local function AreFactionsAllied(fac1, fac2)
@@ -391,11 +446,11 @@ local function CheckZoneCaptureProgress()
     -- [OPTIMIZATION] Pre-scan online players once per tick and calculate zone occupation counts,
     -- while simultaneously updating faction activity timers in real-time.
     local zoneFactionPlayers = {}
+    local onlineFactions = {}
     local lastSeenData = ModData.get("FactionLastSeen") or {}
-    local offlineProtectionLastSeen = ModData.get("FactionOfflineProtectionLastSeen") or {}
+    local offlineProtectionBudget = ModData.get("FactionOfflineProtectionBudget") or {}
+    local offlineProtectionBudgetChanged = false
     local lastSeenChanged = false
-    local offlineProtectionLastSeenChanged = false
-    local worldAge = getGameTime():getWorldAgeHours()
     local realTimeHours = GetRealTimeHours()
 
     local onlinePlayers = getOnlinePlayers()
@@ -409,13 +464,10 @@ local function CheckZoneCaptureProgress()
                 -- Track player faction online activity in real-time (helps offline protection accuracy)
                 local myFaction = GetRealFaction(player)
                 if myFaction and myFaction ~= "Nomad" then
-                    if not lastSeenData[myFaction] or (worldAge - lastSeenData[myFaction]) > 0.1 then
-                        lastSeenData[myFaction] = worldAge
+                    onlineFactions[myFaction] = true
+                    if not lastSeenData[myFaction] or (realTimeHours - lastSeenData[myFaction]) > 0.1 then
+                        lastSeenData[myFaction] = realTimeHours
                         lastSeenChanged = true
-                    end
-                    if not offlineProtectionLastSeen[myFaction] or (realTimeHours - offlineProtectionLastSeen[myFaction]) > 0.1 then
-                        offlineProtectionLastSeen[myFaction] = realTimeHours
-                        offlineProtectionLastSeenChanged = true
                     end
                 end
 
@@ -447,9 +499,6 @@ local function CheckZoneCaptureProgress()
         if ModData.transmit then
             ModData.transmit("FactionLastSeen")
         end
-    end
-    if offlineProtectionLastSeenChanged then
-        ModData.add("FactionOfflineProtectionLastSeen", offlineProtectionLastSeen)
     end
 
     for _, zone in ipairs(zonesToProcess) do
@@ -506,44 +555,92 @@ local function CheckZoneCaptureProgress()
             end
         end
 
-        local isContested = (defendersCount > 0 and (attackerName ~= nil or hasAnyAttacker)) or tiedAttackLead
-
-        -- Update isContested in sync data
-        if data.isContested ~= isContested then
-            data.isContested = isContested
+        local ownerPlayerCount = playersInZone[defenderName] or 0
+        if data.ownerPlayerCount ~= ownerPlayerCount then
+            data.ownerPlayerCount = ownerPlayerCount
             dataChanged = true
         end
 
-        -- [NEW] Offline Protection Logic
+        local hasActiveContest = attackerName ~= nil and attackersCount > 0
+        local isContested = (defendersCount > 0 and (attackerName ~= nil or hasAnyAttacker)) or tiedAttackLead
+
+        -- Update isContested in sync data
+        if data.isContested ~= (isContested or hasActiveContest) then
+            data.isContested = isContested or hasActiveContest
+            dataChanged = true
+        end
+
+        -- Post-capture protection is a guaranteed timer; offline protection only applies when no contest is already active.
         local isProtected = false
+        local nowRealTimeHours = GetRealTimeHours()
+        local budgetEntry = nil
+        local protectionHoursRemaining = 0
+        local offlineProtectionHoursRemaining = 0
+        local postCaptureProtectionHoursRemaining = 0
+        local protectionReason = nil
+        local captureProtectedUntil = tonumber(data.captureProtectedUntilRealTimeHours)
+        if captureProtectedUntil and nowRealTimeHours < captureProtectedUntil then
+            isProtected = true
+            protectionReason = "postCapture"
+            postCaptureProtectionHoursRemaining = captureProtectedUntil - nowRealTimeHours
+            protectionHoursRemaining = postCaptureProtectionHoursRemaining
+        elseif captureProtectedUntil then
+            data.captureProtectedUntilRealTimeHours = nil
+            dataChanged = true
+        end
+
         if sb and sb.OfflineProtection ~= false and defenderName ~= "Neutral" then
-            local defenderOnline = false
-            if onlinePlayers then
-                for i = 0, onlinePlayers:size() - 1 do
-                    local p = onlinePlayers:get(i)
-                    local f = GetRealFaction(p)
-                    if f == defenderName then
-                        defenderOnline = true
-                        break
-                    end
+            local budgetWasMissing = type(offlineProtectionBudget[defenderName]) ~= "table"
+            budgetEntry = GetProtectionBudgetEntry(offlineProtectionBudget, defenderName, nowRealTimeHours)
+            if budgetWasMissing then
+                offlineProtectionBudgetChanged = true
+            end
+            offlineProtectionHoursRemaining = tonumber(budgetEntry.remainingHours) or 0
+            if onlineFactions[defenderName] or protectionReason == "postCapture" then
+                if budgetEntry.lastUpdatedRealTimeHours ~= nowRealTimeHours then
+                    budgetEntry.lastUpdatedRealTimeHours = nowRealTimeHours
+                    offlineProtectionBudgetChanged = true
+                end
+            elseif not hasActiveContest and budgetEntry then
+                local elapsedHours = math.max(0, nowRealTimeHours - (tonumber(budgetEntry.lastUpdatedRealTimeHours) or nowRealTimeHours))
+                if elapsedHours > 0 then
+                    budgetEntry.remainingHours = math.max(0, (tonumber(budgetEntry.remainingHours) or 0) - elapsedHours)
+                    budgetEntry.lastUpdatedRealTimeHours = nowRealTimeHours
+                    offlineProtectionBudgetChanged = true
+                end
+                offlineProtectionHoursRemaining = tonumber(budgetEntry.remainingHours) or 0
+                if offlineProtectionHoursRemaining > 0 then
+                    isProtected = true
+                    protectionReason = "offline"
+                    protectionHoursRemaining = offlineProtectionHoursRemaining
                 end
             end
-            if not defenderOnline then
-                isProtected = true
+        end
 
-                -- [NEW] Check Expiry Timer
-                local expiryHours = (sb and sb.OfflineProtectionExpiry) or 24
-                if expiryHours > 0 then
-                    local lastSeenData = ModData.get("FactionOfflineProtectionLastSeen") or {}
-                    local nowHours = GetRealTimeHours()
-                    local lastSeen = lastSeenData[defenderName] or nowHours
-                    local hoursInactive = nowHours - lastSeen
+        if hasActiveContest and protectionReason == "offline" then
+            isProtected = false
+            protectionReason = nil
+            protectionHoursRemaining = 0
+        end
 
-                    if hoursInactive >= expiryHours then
-                        isProtected = false -- Protection expired!
-                    end
-                end
-            end
+        local displayProtectionHours = FormatProtectionHours(protectionHoursRemaining)
+        local displayOfflineProtectionHours = FormatProtectionHours(offlineProtectionHoursRemaining)
+        local displayPostCaptureProtectionHours = FormatProtectionHours(postCaptureProtectionHoursRemaining)
+        if data.protectionHoursRemaining ~= displayProtectionHours then
+            data.protectionHoursRemaining = displayProtectionHours
+            dataChanged = true
+        end
+        if data.offlineProtectionHoursRemaining ~= displayOfflineProtectionHours then
+            data.offlineProtectionHoursRemaining = displayOfflineProtectionHours
+            dataChanged = true
+        end
+        if data.postCaptureProtectionHoursRemaining ~= displayPostCaptureProtectionHours then
+            data.postCaptureProtectionHoursRemaining = displayPostCaptureProtectionHours
+            dataChanged = true
+        end
+        if data.protectionReason ~= protectionReason then
+            data.protectionReason = protectionReason
+            dataChanged = true
         end
 
         if data.isProtected ~= isProtected then
@@ -597,14 +694,14 @@ local function CheckZoneCaptureProgress()
 
             -- -------------------------------------------------------
             -- [PHASE 1] CAPTURE ALERT: Notify Defenders
-            -- Rate limited to once per 60 real seconds (worldAge hours)
+            -- Rate limited to once per 60 real seconds.
             -- -------------------------------------------------------
             if not data.wasUnderAttack then
-                local worldAge = getGameTime():getWorldAgeHours()
+                local nowHours = GetRealTimeHours()
                 local lastAlert = alertCooldowns[zoneID] or -999
-                -- 60 seconds = 1/60 of an in-game hour (approx)
-                if (worldAge - lastAlert) > (1 / 60) then
-                    alertCooldowns[zoneID] = worldAge
+
+                if (nowHours - lastAlert) > (1 / 60) then
+                    alertCooldowns[zoneID] = nowHours
                     if onlinePlayers then
                         for i = 0, onlinePlayers:size() - 1 do
                             local p = onlinePlayers:get(i)
@@ -666,6 +763,30 @@ local function CheckZoneCaptureProgress()
                 data.col = GetFactionColorRaw(attackerName)
                 data.lastLootTime = -100 -- Reset loot timer on capture
                 data.wasUnderAttack = false
+                local captureNowRealTimeHours = GetRealTimeHours()
+                local captureBudgetWasMissing = type(offlineProtectionBudget[attackerName]) ~= "table"
+                local captureBudgetEntry = GetProtectionBudgetEntry(offlineProtectionBudget, attackerName, captureNowRealTimeHours)
+                if captureBudgetWasMissing then
+                    offlineProtectionBudgetChanged = true
+                end
+                local remainingProtection = captureBudgetEntry and (tonumber(captureBudgetEntry.remainingHours) or 0) or 0
+                data.offlineProtectionHoursRemaining = FormatProtectionHours(remainingProtection)
+
+                local postCaptureProtectionHours = GetPostCaptureProtectionHours()
+                if postCaptureProtectionHours > 0 then
+                    local displayPostCaptureProtectionHours = FormatProtectionHours(postCaptureProtectionHours)
+                    data.captureProtectedUntilRealTimeHours = captureNowRealTimeHours + postCaptureProtectionHours
+                    data.postCaptureProtectionHoursRemaining = displayPostCaptureProtectionHours
+                    data.protectionHoursRemaining = displayPostCaptureProtectionHours
+                    data.protectionReason = "postCapture"
+                    data.isProtected = true
+                else
+                    data.captureProtectedUntilRealTimeHours = nil
+                    data.postCaptureProtectionHoursRemaining = 0
+                    data.protectionHoursRemaining = 0
+                    data.protectionReason = nil
+                    data.isProtected = false
+                end
                 alertCooldowns[zoneID] = nil
                 dataChanged = true
             end
@@ -723,7 +844,7 @@ local function CheckZoneCaptureProgress()
 
         -- [NEW] REWARD CRATE REFILL LOGIC (FIXED)
         if data.owner ~= "Neutral" and zone.lootX then
-            local worldAge = getGameTime():getWorldAgeHours()
+            local nowHours = GetRealTimeHours()
 
             -- [FIX] -100 means "Loot is extremely overdue, spawn immediately!"
             if not data.lastLootTime then
@@ -733,11 +854,11 @@ local function CheckZoneCaptureProgress()
             -- [DEBUG] Print status every 10 seconds
             if tickCounter % 600 == 0 then
                 print("DEBUG LOOT: Zone " .. zone.name .. " owned by " .. data.owner .. ". Hours since loot: " ..
-                          (worldAge - data.lastLootTime))
+                          (nowHours - data.lastLootTime))
             end
 
             -- Check if 24 hours passed since last fill
-            if (worldAge - data.lastLootTime) >= 24 then
+            if (nowHours - data.lastLootTime) >= 24 then
                 local sq = getCell():getGridSquare(zone.lootX, zone.lootY, zone.lootZ or 0)
                 if sq then
                     local objs = sq:getObjects()
@@ -836,7 +957,7 @@ local function CheckZoneCaptureProgress()
                                 end
                             end
 
-                            data.lastLootTime = worldAge
+                            data.lastLootTime = nowHours
                             dataChanged = true
                             print(
                                 "FACTION WAR: Restocked Reward Crate in " .. zone.name .. " (" .. crateCount .. "x " ..
@@ -847,6 +968,10 @@ local function CheckZoneCaptureProgress()
                 end
             end
         end
+    end
+
+    if offlineProtectionBudgetChanged then
+        ModData.add("FactionOfflineProtectionBudget", offlineProtectionBudget)
     end
 
     -- Save
@@ -892,7 +1017,7 @@ end)
 -- 7. CLIENT COMMANDS
 local function ForceRewardCrateRestockDates()
     local allZoneStatus = ModData.get("FactionWarZones") or {}
-    local worldAge = getGameTime():getWorldAgeHours()
+    local nowHours = GetRealTimeHours()
     local changed = false
 
     if #zonesToProcess == 0 then
@@ -903,7 +1028,7 @@ local function ForceRewardCrateRestockDates()
         if zone.lootX then
             local data = allZoneStatus[zone.id]
             if data then
-                data.lastLootTime = worldAge - 25
+                data.lastLootTime = nowHours - 25
                 changed = true
             end
         end
@@ -1272,14 +1397,12 @@ end
 -- REWARD SYSTEM: DAILY FACTION SALARY (9:00 AM)
 -- =======================================================
 function DistributeDailySalary(force)
-    local gameTime = getGameTime()
-    if not force and gameTime:getHour() ~= 9 then
+    if not force and GetRealTimeHourOfDay() ~= 9 then
         return
-    end -- Only run at 9 AM
+    end -- Only run at 9 AM real time
 
-    -- Prevent double payout on server restarts or time skips within the same hour
-    local worldAge = gameTime:getWorldAgeHours()
-    local currentDay = math.floor(worldAge / 24)
+    -- Prevent double payout on server restarts or time skips within the same real-world day
+    local currentDay = GetRealTimeDayIndex()
 
     local paydayData = ModData.get("FactionWarPayday") or {
         lastPaidDay = -1
@@ -1370,7 +1493,7 @@ local function CheckFactionAbandonment()
         return
     end
 
-    local worldAge = getGameTime():getWorldAgeHours()
+    local nowHours = GetRealTimeHours()
     local lastSeenData = ModData.get("FactionLastSeen") or {}
     local allZoneStatus = ModData.get("FactionWarZones") or {}
     local dataChanged = false
@@ -1382,7 +1505,7 @@ local function CheckFactionAbandonment()
             local p = onlinePlayers:get(i)
             local f = GetRealFaction(p)
             if f and f ~= "Nomad" then
-                lastSeenData[f] = worldAge
+                lastSeenData[f] = nowHours
                 dataChanged = true
             end
         end
@@ -1392,8 +1515,8 @@ local function CheckFactionAbandonment()
     for zoneID, zData in pairs(allZoneStatus) do
         local owner = zData.owner
         if owner and owner ~= "Neutral" and owner ~= "Nomad" then
-            local lastSeen = lastSeenData[owner] or worldAge
-            local hoursInactive = worldAge - lastSeen
+            local lastSeen = lastSeenData[owner] or nowHours
+            local hoursInactive = nowHours - lastSeen
 
             if hoursInactive >= timeoutHours then
                 print("FACTION WAR: Zone '" .. zData.name .. "' abandoned by " .. owner .. " (Inactive for " ..
@@ -1427,8 +1550,6 @@ local function CheckFactionAbandonment()
     end
 end
 
-Events.EveryHours.Add(CheckFactionAbandonment)
-Events.EveryHours.Add(DistributeDailySalary)
 Events.OnClientCommand.Add(OnClientCommand)
 
 -- =======================================================
@@ -1451,5 +1572,17 @@ local function FixInventorySync()
         end
     end
 end
-Events.EveryHours.Add(FixInventorySync)
 
+
+local lastRealHourlyMaintenanceHour = nil
+Events.OnTick.Add(function()
+    local currentRealHour = math.floor(GetRealTimeHours())
+    if lastRealHourlyMaintenanceHour == currentRealHour then
+        return
+    end
+    lastRealHourlyMaintenanceHour = currentRealHour
+
+    CheckFactionAbandonment()
+    DistributeDailySalary()
+    FixInventorySync()
+end)
