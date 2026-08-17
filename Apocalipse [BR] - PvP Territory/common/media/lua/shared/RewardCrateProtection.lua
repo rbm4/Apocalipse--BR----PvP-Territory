@@ -87,11 +87,11 @@ if not isClient() then
 end
 
 -- Re-harden crates whenever their square is loaded. Runs on both sides.
-Events.LoadGridsquare.Add(function(sq)
-    if isProtectedSquare(sq:getX(), sq:getY(), sq:getZ()) then
-        hardenAllContainersOnSquare(sq)
-    end
-end)
+-- Events.LoadGridsquare.Add(function(sq)
+--     if isProtectedSquare(sq:getX(), sq:getY(), sq:getZ()) then
+--         hardenAllContainersOnSquare(sq)
+--     end
+-- end)
 
 -- -------------------------------------------------------
 -- CLIENT / NON-SERVER: block pickup/destroy context options

@@ -17,6 +17,44 @@ local function debugLog(message)
     print(DEBUG_PREFIX .. " " .. tostring(message))
 end
 
+local function getBeyondTen()
+    if BeyondTen then return BeyondTen end
+    pcall(require, "BeyondTen/Shared")
+    return BeyondTen
+end
+
+local function isFinite(value)
+    value = tonumber(value)
+    return value ~= nil and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function canUseBeyondTenXP(BT, perk)
+    return BT
+        and perk
+        and type(BT.IsTrainablePerk) == "function"
+        and BT.IsTrainablePerk(perk)
+        and type(BT.AddRecoveredXP) == "function"
+end
+
+local function getEffectivePerkLevel(player, perk, BT)
+    if player and perk and BT and type(BT.GetEffectiveLevel) == "function" and type(BT.IsTrainablePerk) == "function" and BT.IsTrainablePerk(perk) then
+        local level = tonumber(BT.GetEffectiveLevel(player, perk))
+        if level then return level end
+    end
+
+    if player and perk and type(player.getPerkLevel) == "function" then
+        return tonumber(player:getPerkLevel(perk)) or 0
+    end
+
+    return 0
+end
+
+local function getTrainingXpMultiplier(player, perk, BT)
+    local level = math.floor(getEffectivePerkLevel(player, perk, BT))
+    local bonusLevel = math.min(math.max(level, 5), 9)
+    return 1 + math.max(0, bonusLevel - 5)
+end
+
 local function sendBuffStatus(player, active, zoneType, reason)
     if sendServerCommand and player then
         sendServerCommand(player, MODULE, "Status", {
@@ -236,7 +274,20 @@ local function canRewardNow(player)
 end
 
 local function addTrainingXp(player, perk, amount)
-    if not perk or amount <= 0 then
+    if not player or not perk or not isFinite(amount) then
+        return
+    end
+
+    amount = tonumber(amount)
+    if amount <= 0 then
+        return
+    end
+
+    local BT = getBeyondTen()
+    amount = amount * getTrainingXpMultiplier(player, perk, BT)
+
+    if canUseBeyondTenXP(BT, perk) then
+        BT.AddRecoveredXP(player, perk, amount)
         return
     end
 
@@ -339,4 +390,3 @@ local function onClientCommand(module, command, player, args)
 end
 
 Events.OnClientCommand.Add(onClientCommand)
-
