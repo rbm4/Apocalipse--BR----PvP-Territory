@@ -6,7 +6,8 @@ if not isServer() then
     return
 end
 
-local RANK_MODDATA_KEY = "FactionControlRank"
+require "FactionRankPersistence"
+local Persistence = FactionRankPersistence
 local RANK_EXPORT_FILE = "FactionControlRank.txt"
 local MAX_EXPORTED_FACTIONS = 10
 local DEFENSE_POINTS_PER_PLAYER = 4
@@ -106,7 +107,7 @@ local function BuildRanking(rankData)
 end
 
 local function ImportRankFileIntoModData(rankData, force)
-    if not ShouldImportRankFile() or (rankFileImportAttempted and not force) then
+    if not Persistence.isNative() or not ShouldImportRankFile() or (rankFileImportAttempted and not force) then
         return false
     end
     rankFileImportAttempted = true
@@ -151,10 +152,7 @@ local function ImportRankFileIntoModData(rankData, force)
 
     if changed then
         rankData.ranking = BuildRanking(rankData)
-        ModData.add(RANK_MODDATA_KEY, rankData)
-        if ModData.transmit then
-            ModData.transmit(RANK_MODDATA_KEY)
-        end
+        Persistence.publish(true)
         print("FACTION WAR: Imported higher rank values for " .. tostring(imported) .. " faction(s) from " .. RANK_EXPORT_FILE)
     end
 
@@ -162,28 +160,8 @@ local function ImportRankFileIntoModData(rankData, force)
 end
 
 local function InitRankData()
-    if not ModData then
-        return nil
-    end
-
-    local rankData = ModData.get(RANK_MODDATA_KEY)
-    if not rankData then
-        rankData = {
-            factions = {},
-            ranking = {},
-            lastUpdatedRealTimeHours = 0
-        }
-        ModData.add(RANK_MODDATA_KEY, rankData)
-        print("SERVER: FactionControlRank created.")
-    end
-
-    if not rankData.factions then
-        rankData.factions = {}
-    end
-    if not rankData.ranking then
-        rankData.ranking = {}
-    end
-
+    local rankData = Persistence.get()
+    if not rankData then return nil end
     ImportRankFileIntoModData(rankData)
 
     return rankData
@@ -192,30 +170,32 @@ end
 local function UpdateControlPoints()
     local rankData = InitRankData()
     if not rankData then
-        return
+        return false
     end
 
     local nowHours = GetRealTimeHours()
     local lastHours = tonumber(rankData.lastUpdatedRealTimeHours)
     if not lastHours or lastHours <= 0 or nowHours < lastHours then
         rankData.lastUpdatedRealTimeHours = nowHours
-        ModData.add(RANK_MODDATA_KEY, rankData)
-        return
+        Persistence.publish(false)
+        return false
     end
 
     local elapsedMinutes = math.floor((nowHours - lastHours) * 60)
     if elapsedMinutes <= 0 then
-        return
+        return false
     end
 
     local allZoneStatus = ModData.get("FactionWarZones") or {}
     local changed = false
+    local changedFactions = {}
 
     for _, zData in pairs(allZoneStatus) do
         if zData and IsValidFactionName(zData.owner) then
             local ownerPlayerCount = tonumber(zData.ownerPlayerCount) or 0
             local pointsPerMinute = 1 + (ownerPlayerCount * DEFENSE_POINTS_PER_PLAYER)
             rankData.factions[zData.owner] = (tonumber(rankData.factions[zData.owner]) or 0) + (pointsPerMinute * elapsedMinutes)
+            changedFactions[zData.owner] = true
             changed = true
         end
     end
@@ -223,14 +203,13 @@ local function UpdateControlPoints()
     rankData.lastUpdatedRealTimeHours = lastHours + (elapsedMinutes / 60)
 
     if changed then
-        rankData.ranking = BuildRanking(rankData)
-        ModData.add(RANK_MODDATA_KEY, rankData)
-        if ModData.transmit then
-            ModData.transmit(RANK_MODDATA_KEY)
-        end
+        if Persistence.isNative() then rankData.ranking = BuildRanking(rankData) end
+        Persistence.commit(changedFactions)
+        return true
     else
-        ModData.add(RANK_MODDATA_KEY, rankData)
+        Persistence.publish(false)
     end
+    return false
 end
 
 local function EscapeCsv(value)
@@ -242,6 +221,7 @@ local function EscapeCsv(value)
 end
 
 local function FlushRankFile()
+    if not Persistence.isNative() then return end
     local rankData = InitRankData()
     if not rankData then
         return
@@ -249,7 +229,7 @@ local function FlushRankFile()
 
     ImportRankFileIntoModData(rankData, true)
     rankData.ranking = BuildRanking(rankData)
-    ModData.add(RANK_MODDATA_KEY, rankData)
+    Persistence.publish(false)
 
     local writer = getFileWriter(RANK_EXPORT_FILE, true, false)
     if not writer then
@@ -279,10 +259,10 @@ Events.OnTick.Add(function()
     rankTickCounter = rankTickCounter + 1
     if rankTickCounter >= 60 then
         rankTickCounter = 0
-        UpdateControlPoints()
+        local rankChanged = UpdateControlPoints()
 
         local currentRealHour = math.floor(GetRealTimeHours())
-        if lastRankFlushRealHour ~= currentRealHour then
+        if rankChanged or lastRankFlushRealHour ~= currentRealHour then
             lastRankFlushRealHour = currentRealHour
             FlushRankFile()
         end

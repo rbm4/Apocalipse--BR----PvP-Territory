@@ -77,6 +77,12 @@ Sandbox options let server owners tune the system without editing Lua:
 - Project Zomboid Build 42.19 or newer.
 - `ApocalipseBR_Regioes` is required and loaded before this mod.
 
+Faction ranking selects native GlobalModData by default, with optional PostgreSQL
+storage through `APOCALISEBR_PACK`. The server startup banner reports the selected
+backend. See the [persistence source notes](<Apocalipse [BR] - PvP Territory/common/media/lua/server/FactionRankPersistence.md>)
+for backend selection, one-time migration and failure behavior. PostgreSQL support
+and future installation instructions live in the [server patch project](https://github.com/rbm4/apocalipsebr-zomboid-patches.git).
+
 ## Repository Layout
 
 - `Apocalipse [BR] - PvP Territory/common/mod.info` - mod metadata.
