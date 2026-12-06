@@ -11,6 +11,7 @@ local ConquestDeaths = require "FactionWarConquestDeaths"
 local tickCounter = 0
 local syncTimer = 0
 local zonesToProcess = {} -- GLOBAL CACHE
+local activeRaidOwners = {} -- zone ID to defending faction for raids with continuous enemy presence
 local alertCooldowns = {} -- Rate-limit capture alerts: {zoneID = realTimeHours}
 local DistributeDailySalary
 
@@ -84,28 +85,23 @@ local function GetPostCaptureProtectionHours()
 end
 
 local function GetProtectionBudgetEntry(budgetData, factionName, nowHours)
-    if not budgetData or not factionName then
-        return nil
-    end
-
-    local defaultHours = GetOfflineProtectionExpiryHours()
     local entry = budgetData[factionName]
     if type(entry) ~= "table" then
-        entry = {
-            remainingHours = defaultHours,
-            lastUpdatedRealTimeHours = nowHours
-        }
+        entry = {}
         budgetData[factionName] = entry
     end
 
+    local changed = false
     if tonumber(entry.remainingHours) == nil then
-        entry.remainingHours = defaultHours
+        entry.remainingHours = GetOfflineProtectionExpiryHours()
+        changed = true
     end
     if tonumber(entry.lastUpdatedRealTimeHours) == nil then
         entry.lastUpdatedRealTimeHours = nowHours
+        changed = true
     end
 
-    return entry
+    return entry, changed
 end
 
 local function FormatProtectionHours(hours)
@@ -428,6 +424,7 @@ local function CheckZoneCaptureProgress()
     -- [SETTINGS] Load Sandbox Vars & Convert Dropdowns
     local sb = SandboxVars.FactionWar
     local doAnnounce = (sb and sb.AnnounceCapture)
+    local offlineProtectionEnabled = sb and sb.OfflineProtection ~= false and GetOfflineProtectionExpiryHours() > 0
 
     local Multipliers = {
         [1] = 0.25, -- Very Slow
@@ -501,6 +498,39 @@ local function CheckZoneCaptureProgress()
         end
     end
 
+    -- Charge the shared budget once per faction, including during an active raid.
+    -- A faction with only post-capture-protected territory keeps its offline budget paused.
+    local factionUsesBudget = {}
+    for _, zone in ipairs(zonesToProcess) do
+        local status = allZoneStatus[zone.id]
+        local owner = (status and status.owner) or zone.owner or "Neutral"
+        if owner ~= "Neutral" then
+            local protectedUntil = status and tonumber(status.captureProtectedUntilRealTimeHours)
+            factionUsesBudget[owner] = factionUsesBudget[owner] or realTimeHours >= (protectedUntil or 0)
+        end
+    end
+
+    for owner, usesBudget in pairs(factionUsesBudget) do
+        local budgetEntry = offlineProtectionBudget[owner]
+        if offlineProtectionEnabled then
+            local entryChanged
+            budgetEntry, entryChanged = GetProtectionBudgetEntry(offlineProtectionBudget, owner, realTimeHours)
+            offlineProtectionBudgetChanged = offlineProtectionBudgetChanged or entryChanged
+        end
+        if type(budgetEntry) == "table" then
+            local lastUpdated = tonumber(budgetEntry.lastUpdatedRealTimeHours)
+            if lastUpdated ~= realTimeHours then
+                if offlineProtectionEnabled and usesBudget and not onlineFactions[owner] then
+                    local elapsedHours = math.max(0, realTimeHours - lastUpdated)
+                    budgetEntry.remainingHours = math.max(0, tonumber(budgetEntry.remainingHours) - elapsedHours)
+                end
+                budgetEntry.lastUpdatedRealTimeHours = realTimeHours
+                offlineProtectionBudgetChanged = true
+            end
+        end
+    end
+
+    local nextActiveRaidOwners = {}
     for _, zone in ipairs(zonesToProcess) do
         local zoneID = zone.id
 
@@ -561,66 +591,44 @@ local function CheckZoneCaptureProgress()
             dataChanged = true
         end
 
-        local hasActiveContest = attackerName ~= nil and attackersCount > 0
-        local isContested = (defendersCount > 0 and (attackerName ~= nil or hasAnyAttacker)) or tiedAttackLead
+        local isContested = (defendersCount > 0 and hasAnyAttacker) or tiedAttackLead
+        local isOngoingRaid = hasAnyAttacker and activeRaidOwners[zoneID] == defenderName
 
-        -- Update isContested in sync data
-        if data.isContested ~= (isContested or hasActiveContest) then
-            data.isContested = isContested or hasActiveContest
-            dataChanged = true
-        end
-
-        -- Post-capture protection is a guaranteed timer; offline protection only applies when no contest is already active.
         local isProtected = false
-        local nowRealTimeHours = GetRealTimeHours()
-        local budgetEntry = nil
         local protectionHoursRemaining = 0
         local offlineProtectionHoursRemaining = 0
         local postCaptureProtectionHoursRemaining = 0
         local protectionReason = nil
         local captureProtectedUntil = tonumber(data.captureProtectedUntilRealTimeHours)
-        if captureProtectedUntil and nowRealTimeHours < captureProtectedUntil then
+        if captureProtectedUntil and realTimeHours < captureProtectedUntil then
             isProtected = true
             protectionReason = "postCapture"
-            postCaptureProtectionHoursRemaining = captureProtectedUntil - nowRealTimeHours
+            postCaptureProtectionHoursRemaining = captureProtectedUntil - realTimeHours
             protectionHoursRemaining = postCaptureProtectionHoursRemaining
         elseif captureProtectedUntil then
             data.captureProtectedUntilRealTimeHours = nil
             dataChanged = true
         end
 
-        if sb and sb.OfflineProtection ~= false and defenderName ~= "Neutral" then
-            local budgetWasMissing = type(offlineProtectionBudget[defenderName]) ~= "table"
-            budgetEntry = GetProtectionBudgetEntry(offlineProtectionBudget, defenderName, nowRealTimeHours)
-            if budgetWasMissing then
-                offlineProtectionBudgetChanged = true
-            end
+        if offlineProtectionEnabled and defenderName ~= "Neutral" then
+            local budgetEntry = offlineProtectionBudget[defenderName]
             offlineProtectionHoursRemaining = tonumber(budgetEntry.remainingHours) or 0
-            if onlineFactions[defenderName] or protectionReason == "postCapture" then
-                if budgetEntry.lastUpdatedRealTimeHours ~= nowRealTimeHours then
-                    budgetEntry.lastUpdatedRealTimeHours = nowRealTimeHours
-                    offlineProtectionBudgetChanged = true
-                end
-            elseif not hasActiveContest and budgetEntry then
-                local elapsedHours = math.max(0, nowRealTimeHours - (tonumber(budgetEntry.lastUpdatedRealTimeHours) or nowRealTimeHours))
-                if elapsedHours > 0 then
-                    budgetEntry.remainingHours = math.max(0, (tonumber(budgetEntry.remainingHours) or 0) - elapsedHours)
-                    budgetEntry.lastUpdatedRealTimeHours = nowRealTimeHours
-                    offlineProtectionBudgetChanged = true
-                end
-                offlineProtectionHoursRemaining = tonumber(budgetEntry.remainingHours) or 0
-                if offlineProtectionHoursRemaining > 0 then
-                    isProtected = true
-                    protectionReason = "offline"
-                    protectionHoursRemaining = offlineProtectionHoursRemaining
-                end
+            if offlineProtectionHoursRemaining > 0 and not isProtected
+                    and not onlineFactions[defenderName] and not isOngoingRaid then
+                isProtected = true
+                protectionReason = "offline"
+                protectionHoursRemaining = offlineProtectionHoursRemaining
             end
         end
 
-        if hasActiveContest and protectionReason == "offline" then
-            isProtected = false
-            protectionReason = nil
-            protectionHoursRemaining = 0
+        -- Only an eligible contest can continue across a defender logout or faction departure.
+        local isRaidActive = hasAnyAttacker and not isProtected
+        if isRaidActive then
+            nextActiveRaidOwners[zoneID] = defenderName
+        end
+        if data.isContested ~= isRaidActive then
+            data.isContested = isRaidActive
+            dataChanged = true
         end
 
         local displayProtectionHours = FormatProtectionHours(protectionHoursRemaining)
@@ -756,6 +764,8 @@ local function CheckZoneCaptureProgress()
                 })
 
                 data.owner = attackerName
+                nextActiveRaidOwners[zoneID] = nil
+                data.isContested = false
                 data.progress = 0
                 data.attacker = nil
                 data.isReversing = false
@@ -764,12 +774,17 @@ local function CheckZoneCaptureProgress()
                 data.lastLootTime = -100 -- Reset loot timer on capture
                 data.wasUnderAttack = false
                 local captureNowRealTimeHours = GetRealTimeHours()
-                local captureBudgetWasMissing = type(offlineProtectionBudget[attackerName]) ~= "table"
-                local captureBudgetEntry = GetProtectionBudgetEntry(offlineProtectionBudget, attackerName, captureNowRealTimeHours)
-                if captureBudgetWasMissing then
-                    offlineProtectionBudgetChanged = true
+                local remainingProtection = 0
+                if offlineProtectionEnabled then
+                    local captureBudgetEntry, entryChanged =
+                        GetProtectionBudgetEntry(offlineProtectionBudget, attackerName, captureNowRealTimeHours)
+                    offlineProtectionBudgetChanged = offlineProtectionBudgetChanged or entryChanged
+                    if tonumber(captureBudgetEntry.lastUpdatedRealTimeHours) ~= captureNowRealTimeHours then
+                        captureBudgetEntry.lastUpdatedRealTimeHours = captureNowRealTimeHours
+                        offlineProtectionBudgetChanged = true
+                    end
+                    remainingProtection = tonumber(captureBudgetEntry.remainingHours)
                 end
-                local remainingProtection = captureBudgetEntry and (tonumber(captureBudgetEntry.remainingHours) or 0) or 0
                 data.offlineProtectionHoursRemaining = FormatProtectionHours(remainingProtection)
 
                 local postCaptureProtectionHours = GetPostCaptureProtectionHours()
@@ -970,6 +985,7 @@ local function CheckZoneCaptureProgress()
         end
     end
 
+    activeRaidOwners = nextActiveRaidOwners
     if offlineProtectionBudgetChanged then
         ModData.add("FactionOfflineProtectionBudget", offlineProtectionBudget)
     end

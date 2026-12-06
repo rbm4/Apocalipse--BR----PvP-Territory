@@ -23,6 +23,8 @@ Project Zomboid Build 42 multiplayer mod that turns marked regions into faction-
 - Drag-to-draw style map workflow for creating custom conquest areas.
 - Reward containers can be linked to territories through the world object context menu.
 
+With BPLib enabled, admins can find reward crate linking, forced crate respawn, and forced salary payout under **ApocalipseBR Debug Tools**. Standalone installs expose those actions in the normal world menu.
+
 ## Rewards and Buffs
 
 - Daily faction salary payout at 9:00 AM for online faction members.

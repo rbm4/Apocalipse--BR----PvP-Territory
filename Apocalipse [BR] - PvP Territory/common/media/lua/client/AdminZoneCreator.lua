@@ -7,7 +7,7 @@ if isServer() then return end
 
 require "FactionZones"
 
-local function OnRightClickContext(playerNum, context, worldobjects, test)
+local function addLinkCrateOption(playerNum, worldobjects, getMenu)
     local player = getSpecificPlayer(playerNum)
     if not player then return end
     
@@ -29,6 +29,8 @@ local function OnRightClickContext(playerNum, context, worldobjects, test)
     end
 
     if clickedContainer then
+        local context = getMenu()
+        if not context then return end
         local option = context:addOption(getText("IGUI_AdminZoneCreator_Context_LinkRewardCrate"), worldobjects, nil)
         local subMenu = context:getNew(context)
         context:addSubMenu(option, subMenu)
@@ -75,4 +77,18 @@ local function OnRightClickContext(playerNum, context, worldobjects, test)
     end
 end
 
-Events.OnFillWorldObjectContextMenu.Add(OnRightClickContext)
+local debugTools = ApocalipseBR_DebugTools
+local linkCrateRegistered = debugTools and debugTools.registerMenu
+    and debugTools.registerMenu("world", "Apoc_PvP_territory_system:link-reward-crate", addLinkCrateOption)
+
+if not linkCrateRegistered then
+    Events.OnFillWorldObjectContextMenu.Add(function(playerNum, context, worldobjects, test)
+        addLinkCrateOption(playerNum, worldobjects, function()
+            if test then
+                ISWorldObjectContextMenu.setTest()
+            else
+                return context
+            end
+        end)
+    end)
+end

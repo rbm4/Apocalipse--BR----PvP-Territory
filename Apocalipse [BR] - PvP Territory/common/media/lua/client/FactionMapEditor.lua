@@ -1296,28 +1296,40 @@ function ToggleFactionControlPanel()
     end
 end
 
-local function OnFillWorldObjectContextMenu(playerNum, context, worldobjects, test)
+local function addAdminContextOptions(playerNum, worldobjects, addOption)
     local player = getSpecificPlayer(playerNum)
-    if not player then return end
-    
+    if not player or not player:isAccessLevel("admin") then return end
+
+    addOption(getText("IGUI_FactionMapEditor_Context_ForceRewardCrates"), worldobjects, function()
+        sendClientCommand(player, "FactionWar", "ForceRewardCrateRespawn", {})
+    end)
+    addOption(getText("IGUI_FactionMapEditor_Context_ForceFactionSalary"), worldobjects, function()
+        sendClientCommand(player, "FactionWar", "ForceFactionSalary", {})
+    end)
+end
+
+local debugTools = ApocalipseBR_DebugTools
+local adminOptionsRegistered = debugTools and debugTools.register
+    and debugTools.register("world", "Apoc_PvP_territory_system:reward-admin", addAdminContextOptions)
+
+local function OnFillWorldObjectContextMenu(playerNum, context, worldobjects, test)
+    if not getSpecificPlayer(playerNum) then return end
+    if test then return ISWorldObjectContextMenu.setTest() end
+
     local optionName = getText("IGUI_FactionMapEditor_Context_Territories")
     if getIsAdmin() then
         optionName = getText("IGUI_FactionMapEditor_Context_FactionPanel")
     end
-    
+
     context:addOption(optionName, worldobjects, function()
         ToggleFactionControlPanel()
     end)
 
-    if hasAdminAccessLevel() then
-        context:addOption(getText("IGUI_FactionMapEditor_Context_ForceRewardCrates"), worldobjects, function()
-            sendClientCommand(player, "FactionWar", "ForceRewardCrateRespawn", {})
-        end)
-        context:addOption(getText("IGUI_FactionMapEditor_Context_ForceFactionSalary"), worldobjects, function()
-            sendClientCommand(player, "FactionWar", "ForceFactionSalary", {})
+    if not adminOptionsRegistered then
+        addAdminContextOptions(playerNum, worldobjects, function(...)
+            context:addOption(...)
         end)
     end
 end
 
 Events.OnFillWorldObjectContextMenu.Add(OnFillWorldObjectContextMenu)
-
