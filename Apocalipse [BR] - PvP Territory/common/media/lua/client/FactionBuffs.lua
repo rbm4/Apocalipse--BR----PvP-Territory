@@ -1,3 +1,5 @@
+local ReceiveQueue = require "FactionWar_ClientQueue"
+
 -- =======================================================
 -- FILE: media/lua/client/FactionBuffs.lua
 -- DESCR: Passive Buffs & XP Training in Friendly Territory
@@ -16,16 +18,6 @@ local function debugLog(message, force)
     end
 end
 
-local function countEntries(tbl)
-    local count = 0
-    if tbl then
-        for _ in pairs(tbl) do
-            count = count + 1
-        end
-    end
-    return count
-end
-
 -- Helper to get data safely
 local function getZoneOwner(zoneID)
     local data = LocalBuffsStatusCache
@@ -37,11 +29,8 @@ local function getZoneOwner(zoneID)
     return nil, "not found"
 end
 
-Events.OnReceiveGlobalModData.Add(function(key, data)
-    if key == "FactionWarZones" and data then
-        LocalBuffsStatusCache = data
-        print(DEBUG_PREFIX .. " received FactionWarZones entries=" .. tostring(countEntries(data)))
-    end
+ReceiveQueue.onData("FactionWarZones", function(data)
+    if data then LocalBuffsStatusCache = data end
 end)
 
 local function AreFactionsAllied(fac1, fac2)

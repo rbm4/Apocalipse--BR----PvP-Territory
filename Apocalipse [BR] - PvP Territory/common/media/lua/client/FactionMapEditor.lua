@@ -1,3 +1,5 @@
+local ReceiveQueue = require "FactionWar_ClientQueue"
+
 -- =======================================================
 -- FILE: media/lua/client/FactionMapEditor.lua
 -- DESCR: Unified Faction & Territory Control Panel
@@ -725,168 +727,183 @@ end
 -- =======================================================
 -- LIST DATA POPULATORS
 -- =======================================================
-function FactionControlPanelUI:populateList()
-    self.factionList:clear()
-    
-    if not Faction or not Faction.getFactions then return end
-    
-    local allFactions = Faction.getFactions()
-    if not allFactions then return end
-    
-    local onlinePlayers = getOnlinePlayers()
-    local onlineMap = {}
-    if onlinePlayers then
-        for i=0, onlinePlayers:size()-1 do
-            local p = onlinePlayers:get(i)
-            if p then
-                onlineMap[p:getUsername()] = true
-            end
-        end
+-- Build rows off-screen so a checkpoint never exposes half a list or shifts
+-- the selected admin target before the refresh commits.
+local function stageRows(list)
+    local rows = {
+        items = {}, count = 0, itemheight = list.itemheight, height = 0,
+        addItem = list.addItem,
+        getScrollHeight = function(self) return self.height end,
+        setScrollHeight = function(self, height) self.height = height end,
+    }
+    local function publish()
+        list:clear()
+        list.items, list.count = rows.items, rows.count
+        list:setScrollHeight(rows.height)
     end
-    
-    local modDataAlliances = ModData.get("FactionAlliances") or {}
-    local myAlliances = modDataAlliances[self.myFactionName] or {}
-    
-    local modDataInvites = ModData.get("FactionAllianceInvites") or {}
-    local myInvites = modDataInvites[self.myFactionName] or {}
+    return rows, publish
+end
 
-    for i=0, allFactions:size()-1 do
-        local fac = allFactions:get(i)
-        local facName = fac:getName()
-        
-        if facName ~= self.myFactionName then
-            local ownerName = fac:getOwner()
-            local isOnline = onlineMap[ownerName] == true
-            if not isOnline then
-                local members = fac:getPlayers()
-                if members then
-                    for m=0, members:size()-1 do
-                        if onlineMap[members:get(m)] == true then
-                            isOnline = true
-                            break
-                        end
-                    end
-                end
-            end
-            local isAllied = myAlliances[facName] == true
-            local isInvitedMe = myInvites[facName] == true
-            local isInvitedThem = modDataInvites[facName] and modDataInvites[facName][self.myFactionName] == true
-            
-            self.factionList:addItem(facName, {
-                name = facName,
-                ownerName = ownerName,
-                isOnline = isOnline,
-                isAllied = isAllied,
-                isInvitedMe = isInvitedMe,
-                isInvitedThem = isInvitedThem
-            })
-        end
+local function finishRows(step)
+    if step then
+        while not step() do end
     end
 end
 
-function FactionControlPanelUI:populateZones()
-    self.zoneList:clear()
-    
-    local zones = {}
-    if FactionZones and FactionZones.ClientCache then
-        for id, z in pairs(FactionZones.ClientCache) do
-            table.insert(zones, {id=id, name=z.name or id})
-        end
-    end
-    if FactionZones and FactionZones.List then
-        for _, z in ipairs(FactionZones.List) do
-            table.insert(zones, {id=z.id, name=z.name})
-        end
-    end
-    
-    local allZoneStatus = LocalStatusCache
-    local isCacheEmpty = true
-    for _ in pairs(allZoneStatus) do isCacheEmpty = false; break end
-    
-    if isCacheEmpty then
-        if ModData then allZoneStatus = ModData.get("FactionWarZones") or {}
-        else allZoneStatus = {} end
-    end
-    
-    if #zones == 0 then
-        self.zoneList:addItem(getText("IGUI_FactionMapEditor_NoDynamicZonesDefined"), nil)
-        return
-    end
+local receivedAlliances, receivedInvites
 
-    table.sort(zones, function(a, b) return a.name < b.name end)
+function FactionControlPanelUI:buildFactionRows()
+    local rows, publish = stageRows(self.factionList)
+    local allFactions = Faction and Faction.getFactions and Faction.getFactions()
+    if not allFactions then return function() publish(); return true end end
 
-    for i, zone in ipairs(zones) do
-        local status = allZoneStatus and allZoneStatus[zone.id]
-        local owner = (status and status.owner) or "Neutral"
-        local col = (status and status.col) or {r=0.5, g=0.5, b=0.5}
-        
-        local zFull = nil
-        if FactionZones.ClientCache and FactionZones.ClientCache[zone.id] then
-            zFull = FactionZones.ClientCache[zone.id]
+    local onlinePlayers, onlineMap = getOnlinePlayers(), {}
+    local modDataAlliances = receivedAlliances or ModData.get("FactionAlliances") or {}
+    local modDataInvites = receivedInvites or ModData.get("FactionAllianceInvites") or {}
+    local myAlliances = modDataAlliances[self.myFactionName] or {}
+    local myInvites = modDataInvites[self.myFactionName] or {}
+    local onlineIndex, factionIndex = 0, 0
+    local row, members, memberIndex
+    return function()
+        if onlinePlayers and onlineIndex < onlinePlayers:size() then
+            local player = onlinePlayers:get(onlineIndex)
+            if player then onlineMap[player:getUsername()] = true end
+            onlineIndex = onlineIndex + 1
+            return false
         end
-        
-        self.zoneList:addItem(zone.name, {
-            id = zone.id,
-            name = zone.name,
-            owner = owner,
-            col = col,
-            isContested = (status and status.isContested),
-            isProtected = (status and status.isProtected),
-            x1 = zFull and tonumber(zFull.x1) or 0,
-            y1 = zFull and tonumber(zFull.y1) or 0,
-            x2 = zFull and tonumber(zFull.x2) or 0,
-            y2 = zFull and tonumber(zFull.y2) or 0,
-            z1 = zFull and tonumber(zFull.z1) or 0
-        })
+
+        if row then
+            if not row.isOnline and members and memberIndex < members:size() then
+                row.isOnline = onlineMap[members:get(memberIndex)] == true
+                memberIndex = memberIndex + 1
+            else
+                rows:addItem(row.name, row)
+                row = nil
+            end
+            return false
+        end
+
+        if factionIndex >= allFactions:size() then publish(); return true end
+        local faction = allFactions:get(factionIndex)
+        factionIndex = factionIndex + 1
+        if not faction then return false end
+        local name = faction:getName()
+        if name ~= self.myFactionName then
+            local owner = faction:getOwner()
+            row = {
+                name = name, ownerName = owner, isOnline = onlineMap[owner] == true,
+                isAllied = myAlliances[name] == true, isInvitedMe = myInvites[name] == true,
+                isInvitedThem = modDataInvites[name] and modDataInvites[name][self.myFactionName] == true,
+            }
+            members, memberIndex = faction:getPlayers(), 0
+        end
+        return false
     end
 end
 
 local function setButtonEnabledSafe(button, enabled)
-    if button and button.setEnable then
-        button:setEnable(enabled)
-    end
+    if button and button.setEnable then button:setEnable(enabled) end
 end
-function FactionControlPanelUI:populateZonesListAdmin()
-    if not getIsAdmin() or not self.adminZoneList then return end
-    
-    self.adminZoneList:clear()
-    
-    local zones = {}
-    if FactionZones and FactionZones.ClientCache then
-        for id, z in pairs(FactionZones.ClientCache) do
-            table.insert(zones, {
-                id = id,
-                name = z.name or id,
-                x1 = tonumber(z.x1) or 0,
-                y1 = tonumber(z.y1) or 0,
-                x2 = tonumber(z.x2) or 0,
-                y2 = tonumber(z.y2) or 0,
-                z1 = tonumber(z.z1) or 0,
-                zoneType = z.zoneType or "Standard",
-                owner = z.owner or "Neutral"
-            })
+
+-- A heap keeps alphabetical order without sorting the full snapshot in one tick.
+local function addZoneRow(zones, row)
+    local index = #zones + 1
+    while index > 1 do
+        local parent = math.floor(index / 2)
+        if zones[parent].name <= row.name then break end
+        zones[index] = zones[parent]
+        index = parent
+    end
+    zones[index] = row
+end
+
+local function takeZoneRow(zones)
+    local first = zones[1]
+    if not first then return nil end
+    local last = table.remove(zones)
+    local count = #zones
+    if count == 0 then return first end
+    local index = 1
+    while index * 2 <= count do
+        local child = index * 2
+        if child < count and zones[child + 1].name < zones[child].name then child = child + 1 end
+        if last.name <= zones[child].name then break end
+        zones[index] = zones[child]
+        index = child
+    end
+    zones[index] = last
+    return first
+end
+
+local function buildZoneRows(panel, list, admin)
+    local rows, publish = stageRows(list)
+    local dynamic, fixed = FactionZones.ClientCache or {}, FactionZones.List or {}
+    local statusById = LocalStatusCache
+    if next(statusById) == nil then statusById = ModData.get("FactionWarZones") or {} end
+    local zones, key, zone = {}
+    local fixedIndex = 1
+    local dynamicDone = false
+    return function()
+        if not dynamicDone then
+            key, zone = next(dynamic, key)
+            if key then
+                addZoneRow(zones, { id = key, name = zone.name or key })
+                return false
+            end
+            dynamicDone = true
         end
+        if not admin and fixed[fixedIndex] then
+            zone = fixed[fixedIndex]
+            addZoneRow(zones, { id = zone.id, name = zone.name })
+            fixedIndex = fixedIndex + 1
+            return false
+        end
+        local entry = takeZoneRow(zones)
+        if entry then
+            local def = dynamic[entry.id] or {}
+            local status = statusById[entry.id] or {}
+            local row = {
+                id = entry.id, name = entry.name,
+                x1 = tonumber(def.x1) or 0, y1 = tonumber(def.y1) or 0,
+                x2 = tonumber(def.x2) or 0, y2 = tonumber(def.y2) or 0, z1 = tonumber(def.z1) or 0,
+            }
+            if admin then
+                row.zoneType, row.owner = def.zoneType or "Standard", def.owner or "Neutral"
+                rows:addItem(row.name .. " [" .. getZoneTypeText(row.zoneType) .. "] (" .. row.owner .. ")", row)
+            else
+                row.owner, row.col = status.owner or "Neutral", status.col or { r = 0.5, g = 0.5, b = 0.5 }
+                row.isContested, row.isProtected = status.isContested, status.isProtected
+                rows:addItem(row.name, row)
+            end
+            return false
+        end
+
+        local hasZones = rows.count > 0
+        if not hasZones then
+            local text = admin and "IGUI_FactionMapEditor_NoDynamicZonesFound" or "IGUI_FactionMapEditor_NoDynamicZonesDefined"
+            rows:addItem(getText(text), nil)
+        end
+        publish()
+        if admin then
+            setButtonEnabledSafe(panel.btnTeleport, hasZones)
+            setButtonEnabledSafe(panel.btnRename, hasZones)
+            setButtonEnabledSafe(panel.btnDelete, hasZones)
+        end
+        return true
     end
-    
-    if #zones == 0 then
-        self.adminZoneList:addItem(getText("IGUI_FactionMapEditor_NoDynamicZonesFound"), nil)
-        setButtonEnabledSafe(self.btnTeleport, false)
-        setButtonEnabledSafe(self.btnRename, false)
-        setButtonEnabledSafe(self.btnDelete, false)
-        return
-    end
-    
-    table.sort(zones, function(a, b) return a.name < b.name end)
-    
-    for _, z in ipairs(zones) do
-        self.adminZoneList:addItem(z.name .. " [" .. getZoneTypeText(z.zoneType) .. "] (" .. z.owner .. ")", z)
-    end
-    
-    self.adminZoneList.selected = 1
-    setButtonEnabledSafe(self.btnTeleport, true)
-    setButtonEnabledSafe(self.btnRename, true)
-    setButtonEnabledSafe(self.btnDelete, true)
 end
+
+function FactionControlPanelUI:buildZoneRows()
+    return buildZoneRows(self, self.zoneList, false)
+end
+
+function FactionControlPanelUI:buildAdminZoneRows()
+    if getIsAdmin() and self.adminZoneList then return buildZoneRows(self, self.adminZoneList, true) end
+end
+
+function FactionControlPanelUI:populateList() finishRows(self:buildFactionRows()) end
+function FactionControlPanelUI:populateZones() finishRows(self:buildZoneRows()) end
+function FactionControlPanelUI:populateZonesListAdmin() finishRows(self:buildAdminZoneRows()) end
 
 -- =======================================================
 -- LIST RENDERING CUSTOM DRAW METHODS
@@ -1246,24 +1263,46 @@ end
 -- =======================================================
 -- SYSTEM EVENT SYNC LISTENERS
 -- =======================================================
-Events.OnReceiveGlobalModData.Add(function(key, data)
-    if key == "FactionZoneDefinitions" then
-        FactionZones.ClientCache = data or {}
-        if FactionControlPanelInstance and FactionControlPanelInstance:getIsVisible() then
-            FactionControlPanelInstance:populateZones()
-            FactionControlPanelInstance:populateZonesListAdmin()
-        end
-    elseif key == "FactionWarZones" then
-        LocalStatusCache = data or {}
-        if FactionControlPanelInstance and FactionControlPanelInstance:getIsVisible() then
-            FactionControlPanelInstance:populateZones()
-            FactionControlPanelInstance:populateZonesListAdmin()
-        end
-    elseif (key == "FactionAlliances" or key == "FactionAllianceInvites") then
-        if FactionControlPanelInstance and FactionControlPanelInstance:getIsVisible() then
-            FactionControlPanelInstance:populateList()
-        end
-    end
+local function refreshVisiblePanel(key, builders)
+    local panel = FactionControlPanelInstance
+    if not panel or not panel:getIsVisible() then return end
+    ReceiveQueue.latest(key, function()
+        local listIndex, step = 1, nil
+        ReceiveQueue.jobs.start(function(_, overBudget)
+            if panel ~= FactionControlPanelInstance or not panel:getIsVisible() then return true end
+            for _ = 1, 16 do
+                if overBudget() then return false end
+                if not step then
+                    local builder = builders[listIndex]
+                    if not builder then return true end
+                    step = builder(panel)
+                    listIndex = listIndex + 1
+                end
+                if not step or step() then step = nil end
+            end
+            return false
+        end)
+    end)
+end
+
+local zoneBuilders = { FactionControlPanelUI.buildZoneRows, FactionControlPanelUI.buildAdminZoneRows }
+local allianceBuilders = { FactionControlPanelUI.buildFactionRows }
+ReceiveQueue.onData("FactionZoneDefinitions", function()
+    refreshVisiblePanel("zoneRows", zoneBuilders)
+end)
+
+ReceiveQueue.onData("FactionWarZones", function(data)
+    LocalStatusCache = data or {}
+    refreshVisiblePanel("zoneRows", zoneBuilders)
+end)
+
+ReceiveQueue.onData("FactionAlliances", function(data)
+    receivedAlliances = data or {}
+    refreshVisiblePanel("allianceRows", allianceBuilders)
+end)
+ReceiveQueue.onData("FactionAllianceInvites", function(data)
+    receivedInvites = data or {}
+    refreshVisiblePanel("allianceRows", allianceBuilders)
 end)
 
 

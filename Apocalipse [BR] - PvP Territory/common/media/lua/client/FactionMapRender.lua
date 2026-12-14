@@ -1,8 +1,11 @@
+local ReceiveQueue = require "FactionWar_ClientQueue"
+
 require "ISUI/Maps/ISWorldMap"
 require "FactionZones"
 
 local ZONE_DATA_KEY = "FactionZoneDefinitions"
 local LocalMapStatusCache = {}
+local missingStatus = {}
 
 -- Track when we last requested data (to avoid spamming)
 local lastRequestTime = 0
@@ -30,6 +33,10 @@ if Events.OnConnectedToServer then
         RequestFWData()
     end)
 end
+
+ReceiveQueue.onData(ZONE_DATA_KEY, function(data)
+    FactionZones.ClientCache = data or {}
+end)
 
 if not ISWorldMap then return end
 
@@ -115,8 +122,8 @@ local function drawZone(self, zone, allZoneStatus)
 
     -- If we have no data yet for this zone, request a sync from server
     -- (only do this once per zone per map open, not every frame)
-    if not zoneData and not zone._dataMissing then
-        zone._dataMissing = true
+    if not zoneData and not missingStatus[zone.id] then
+        missingStatus[zone.id] = true
         if ModData and ModData.request then
             ModData.request("FactionWarZones")
         end
@@ -285,27 +292,9 @@ Events.OnGameStart.Add(InjectMapRender)
 -- =======================================================
 -- 3. Data Sync Listener
 -- =======================================================
-Events.OnReceiveGlobalModData.Add(function(key, data)
-    if key == ZONE_DATA_KEY then
-        -- Zone Definitions (coords) arrived - update client cache
-        FactionZones.ClientCache = data or {}
-
-    elseif key == "FactionWarZones" and data then
-        -- Zone Status (owner + color) arrived - replace the whole cache
+ReceiveQueue.onData("FactionWarZones", function(data)
+    if data then
         LocalMapStatusCache = data
-
-        -- Clear the "data missing" flag so zones will get a fresh color
-        if FactionZones then
-            if FactionZones.List then
-                for _, z in ipairs(FactionZones.List) do
-                    z._dataMissing = nil
-                end
-            end
-            if FactionZones.ClientCache then
-                for _, z in pairs(FactionZones.ClientCache) do
-                    z._dataMissing = nil
-                end
-            end
-        end
+        missingStatus = {}
     end
 end)

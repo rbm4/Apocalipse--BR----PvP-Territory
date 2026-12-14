@@ -1,3 +1,5 @@
+local ReceiveQueue = require "FactionWar_ClientQueue"
+
 -- =======================================================
 -- FILE 3: ZoneDebug.lua (CLIENT) - FIX & DEBUG
 -- =======================================================
@@ -72,10 +74,8 @@ local function CheckZoneMovement()
     end)
 end
 
-Events.OnReceiveGlobalModData.Add(function(key, data)
-    if key == "FactionWarZones" and data then
-        DebugStatusCache = data
-    end
+ReceiveQueue.onData("FactionWarZones", function(data)
+    if data then DebugStatusCache = data end
 end)
 
 Events.OnPlayerUpdate.Add(CheckZoneMovement)

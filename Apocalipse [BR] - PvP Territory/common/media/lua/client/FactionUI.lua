@@ -1,3 +1,5 @@
+local ReceiveQueue = require "FactionWar_ClientQueue"
+
 -- =======================================================
 -- FILE: media/lua/client/FactionUI.lua
 -- =======================================================
@@ -186,37 +188,30 @@ function FactionProgressBar:render()
 
 end
 
-Events.OnReceiveGlobalModData.Add(function(key, data)
-    if key == "FactionWarZones" and data then
-        LocalStatusCache = data
-    end
+ReceiveQueue.onData("FactionWarZones", function(data)
+    if data then LocalStatusCache = data end
 end)
 
 -- [PHASE 2] Receive radio-style messages from the server
-Events.OnServerCommand.Add(function(module, command, args)
-    if module ~= "FW_Msg" then return end
-    if command == "RadioMsg" and args and args.text then
-        -- Print to chat as a styled server message
-        if getPlayerChatUI then
-            local chatUI = getPlayerChatUI(0)
-            if chatUI then chatUI:addLineInChat(nil, args.text) end
-        end
-        -- Also show as a halo note on the local player
-        local player = getPlayer()
-        if player then
-            player:setHaloNote(args.text, 255, 220, 50, 500)
-        end
-    elseif command == "ConquestDeathCooldown" then
-        local player = getPlayer()
-        if player then
-            local remaining = args and tonumber(args.remaining) or 30
-            local msg = getText("IGUI_FactionWar_ConquestDeathCooldown")
-            if not msg or msg == "IGUI_FactionWar_ConquestDeathCooldown" then
-                msg = "You died during this conquest. Your presence will not count for %1 more minutes."
-            end
-            player:setHaloNote(msg:gsub("%%1", tostring(remaining)), 255, 80, 80, 500)
-        end
+ReceiveQueue.onCommand("FW_Msg", "RadioMsg", function(_, _, args)
+    if not args or not args.text then return end
+    if getPlayerChatUI then
+        local chatUI = getPlayerChatUI(0)
+        if chatUI then chatUI:addLineInChat(nil, args.text) end
     end
+    local player = getPlayer()
+    if player then player:setHaloNote(args.text, 255, 220, 50, 500) end
+end)
+
+ReceiveQueue.onCommand("FW_Msg", "ConquestDeathCooldown", function(_, _, args)
+    local player = getPlayer()
+    if not player then return end
+    local remaining = args and tonumber(args.remaining) or 30
+    local msg = getText("IGUI_FactionWar_ConquestDeathCooldown")
+    if not msg or msg == "IGUI_FactionWar_ConquestDeathCooldown" then
+        msg = "You died during this conquest. Your presence will not count for %1 more minutes."
+    end
+    player:setHaloNote(msg:gsub("%%1", tostring(remaining)), 255, 80, 80, 500)
 end)
 
 function FactionUI_Init()

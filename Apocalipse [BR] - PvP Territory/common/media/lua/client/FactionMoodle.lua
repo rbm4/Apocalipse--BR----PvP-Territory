@@ -1,3 +1,5 @@
+local ReceiveQueue = require "FactionWar_ClientQueue"
+
 -- =======================================================
 -- FILE: media/lua/client/FactionMoodle.lua
 -- DESCR: Fake Moodle UI for Faction Buffs
@@ -116,11 +118,7 @@ end)
 FactionBuffsActive = false
 FactionBuffZoneType = nil
 
-Events.OnServerCommand.Add(function(module, command, args)
-    if module ~= "FW_Buffs" or command ~= "Status" then
-        return
-    end
-
+ReceiveQueue.onCommand("FW_Buffs", "Status", function(_, _, args)
     args = args or {}
     FactionBuffsActive = args.active == true
     FactionBuffZoneType = args.zoneType or "Standard"

@@ -7,5 +7,5 @@ modversion=1.0
 versionMin=42.19
 description=<RGB:0.2,1,0.3>Adds a multiplayer-focused territory system: Conquest a zone through PvP activities
 url=https://apocalipse.cloud/
-require=ApocalipseBR_Regioes
+require=ApocalipseBR_Regioes,apocalipsebr_bplib
 loadModAfter=ApocalipseBR_Regioes
