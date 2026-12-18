@@ -839,13 +839,16 @@ local function buildZoneRows(panel, list, admin)
     local rows, publish = stageRows(list)
     local dynamic, fixed = FactionZones.ClientCache or {}, FactionZones.List or {}
     local statusById = LocalStatusCache
-    if next(statusById) == nil then statusById = ModData.get("FactionWarZones") or {} end
-    local zones, key, zone = {}
+    local statusIterator = pairs(statusById)
+    if statusIterator() == nil then statusById = ModData.get("FactionWarZones") or {} end
+    -- Kahlua's pairs returns a stateful iterator that can resume on the next tick.
+    local dynamicIterator = pairs(dynamic)
+    local zones = {}
     local fixedIndex = 1
     local dynamicDone = false
     return function()
         if not dynamicDone then
-            key, zone = next(dynamic, key)
+            local key, zone = dynamicIterator()
             if key then
                 addZoneRow(zones, { id = key, name = zone.name or key })
                 return false
@@ -853,7 +856,7 @@ local function buildZoneRows(panel, list, admin)
             dynamicDone = true
         end
         if not admin and fixed[fixedIndex] then
-            zone = fixed[fixedIndex]
+            local zone = fixed[fixedIndex]
             addZoneRow(zones, { id = zone.id, name = zone.name })
             fixedIndex = fixedIndex + 1
             return false
